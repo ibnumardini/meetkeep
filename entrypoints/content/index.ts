@@ -28,6 +28,12 @@ export default defineContentScript({
     const DEFAULT_LABEL = 'MK';
     const SESSION_KEY = 'meetkeep_session';
 
+    const MIC_ON_PATTERN = /\b(turn off microphone|nonaktifkan mikrofon|matikan mikrofon)\b/i;
+    const MIC_OFF_PATTERN = /\b(turn on microphone|aktifkan mikrofon|nyalakan mikrofon)\b/i;
+    const CAM_ON_PATTERN = /\b(turn off camera|nonaktifkan kamera|matikan kamera)\b/i;
+    const CAM_OFF_PATTERN = /\b(turn on camera|aktifkan kamera|nyalakan kamera)\b/i;
+    const MEDIA_CLICK_COOLDOWN_MS = 450;
+
     function loadSessionStart(path: string): number | null {
       try {
         const raw = sessionStorage.getItem(SESSION_KEY);
@@ -54,6 +60,63 @@ export default defineContentScript({
     let observer: MutationObserver | null = null;
     let customLabel = DEFAULT_LABEL;
     let isEnabled = true;
+    let disableCamera = false;
+    let autoMute = false;
+    let appliedCameraForPhase = false;
+    let appliedMuteForPhase = false;
+    let inMeetingPhase = false;
+    let lastCameraClickAt = 0;
+    let lastMuteClickAt = 0;
+
+    function findToggleByPattern(pattern: RegExp): HTMLElement | null {
+      const candidates = document.querySelectorAll<HTMLElement>(
+        '[aria-label], [data-tooltip]'
+      );
+      for (const el of candidates) {
+        const text = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('data-tooltip') || ''}`;
+        if (pattern.test(text)) {
+          return el;
+        }
+      }
+      return null;
+    }
+
+    function applyMediaPreferences() {
+      if (!isEnabled) return;
+
+      const isNowInMeeting = Boolean(document.getElementById(TARGET_ID));
+      if (isNowInMeeting !== inMeetingPhase) {
+        inMeetingPhase = isNowInMeeting;
+        appliedCameraForPhase = false;
+        appliedMuteForPhase = false;
+      }
+
+      const now = Date.now();
+
+      if (disableCamera && !appliedCameraForPhase) {
+        if (findToggleByPattern(CAM_OFF_PATTERN)) {
+          appliedCameraForPhase = true;
+        } else if (now - lastCameraClickAt >= MEDIA_CLICK_COOLDOWN_MS) {
+          const camOnBtn = findToggleByPattern(CAM_ON_PATTERN);
+          if (camOnBtn) {
+            lastCameraClickAt = now;
+            camOnBtn.click();
+          }
+        }
+      }
+
+      if (autoMute && !appliedMuteForPhase) {
+        if (findToggleByPattern(MIC_OFF_PATTERN)) {
+          appliedMuteForPhase = true;
+        } else if (now - lastMuteClickAt >= MEDIA_CLICK_COOLDOWN_MS) {
+          const micOnBtn = findToggleByPattern(MIC_ON_PATTERN);
+          if (micOnBtn) {
+            lastMuteClickAt = now;
+            micOnBtn.click();
+          }
+        }
+      }
+    }
 
     chrome.storage.onChanged.addListener((changes: Record<string, chrome.storage.StorageChange>) => {
       if (changes.customLabel) {
@@ -61,6 +124,20 @@ export default defineContentScript({
         const label = document.querySelector(`#${TIMER_ID} .meetkeep-label`);
         if (label && !label.classList.contains('meetkeep-label--hover')) {
           label.textContent = customLabel;
+        }
+      }
+      if (changes.disableCamera) {
+        disableCamera = changes.disableCamera.newValue === true;
+        if (disableCamera) {
+          appliedCameraForPhase = false;
+          applyMediaPreferences();
+        }
+      }
+      if (changes.autoMute) {
+        autoMute = changes.autoMute.newValue === true;
+        if (autoMute) {
+          appliedMuteForPhase = false;
+          applyMediaPreferences();
         }
       }
       if (changes.enabled) {
@@ -71,10 +148,15 @@ export default defineContentScript({
             clearInterval(pollInterval);
             pollInterval = null;
           }
-        } else if (!tryInject()) {
-          startPolling();
         } else {
-          startObserver();
+          appliedCameraForPhase = false;
+          appliedMuteForPhase = false;
+          applyMediaPreferences();
+          if (!tryInject()) {
+            startPolling();
+          } else {
+            startObserver();
+          }
         }
       }
     });
@@ -277,6 +359,7 @@ export default defineContentScript({
       if (observer) return;
 
       observer = new MutationObserver(() => {
+        applyMediaPreferences();
         const target = document.getElementById(TARGET_ID);
         if (target && !document.getElementById(TIMER_ID)) {
           injectTimer(target);
@@ -295,6 +378,7 @@ export default defineContentScript({
       if (pollInterval) return;
 
       pollInterval = setInterval(() => {
+        applyMediaPreferences();
         appendDurationToLeaveTitle();
         if (tryInject()) {
           clearInterval(pollInterval!);
@@ -309,6 +393,9 @@ export default defineContentScript({
         currentPath = location.pathname;
         startTime = loadSessionStart(currentPath);
         elapsedAtLeave = null;
+        appliedCameraForPhase = false;
+        appliedMuteForPhase = false;
+        inMeetingPhase = false;
       }
       removeTimer();
       if (isEnabled) startPolling();
@@ -329,11 +416,24 @@ export default defineContentScript({
     window.addEventListener('popstate', handleNavigation);
 
     chrome.storage.local
-      .get<{ customLabel?: string; enabled?: boolean }>(['customLabel', 'enabled'])
-      .then(({ customLabel: stored, enabled: storedEnabled }) => {
+      .get<{
+        customLabel?: string;
+        enabled?: boolean;
+        disableCamera?: boolean;
+        autoMute?: boolean;
+      }>(['customLabel', 'enabled', 'disableCamera', 'autoMute'])
+      .then(({
+        customLabel: stored,
+        enabled: storedEnabled,
+        disableCamera: storedDisableCamera,
+        autoMute: storedAutoMute,
+      }) => {
         if (stored) customLabel = stored;
         isEnabled = storedEnabled !== false;
+        disableCamera = storedDisableCamera === true;
+        autoMute = storedAutoMute === true;
         if (!isEnabled) return;
+        applyMediaPreferences();
         if (!tryInject()) {
           startPolling();
         } else {

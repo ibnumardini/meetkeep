@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.5.0] - 2026-11-28
+
+### Added
+
+- Media Controls section with **Disable camera** and **Auto-mute** toggles to automatically turn off the camera and microphone when joining a Google Meet call.
+- **General** and **Setting** tabs in the extension popup with collapsible accordion sections (`Timer` expanded by default, `Media Controls` collapsed by default) and persistent expand/collapse state.
+
+### Changed
+
+- Moved `Extension status` and `Send ping analytics` toggles into the **Setting** tab and tightened popup width and padding.
+
 ## [1.4.1] - 2026-11-24
 
 ### Added

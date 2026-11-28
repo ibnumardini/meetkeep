@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
 export const DEFAULT_LABEL = 'MK';
+export type SectionKey = 'timer' | 'media';
+export type ExpandedSections = Record<SectionKey, boolean>;
+export const DEFAULT_EXPANDED_SECTIONS: ExpandedSections = {
+  timer: true,
+  media: false,
+};
 const MAX_LABEL_LENGTH = 6;
 const TRAKTEER_URL = 'https://trakteer.id/ibnumardini/tip';
 const KOFI_URL = 'https://ko-fi.com/ibnumardini';
@@ -23,10 +29,15 @@ function formatPreviewTime(totalSeconds: number) {
   return `${hh}:${mm}:${ss}`;
 }
 
+type TabKey = 'general' | 'setting';
+
 type AppProps = {
   initialEnabled?: boolean;
   initialAnalytics?: boolean;
   initialLabel?: string;
+  initialDisableCamera?: boolean;
+  initialAutoMute?: boolean;
+  initialExpandedSections?: ExpandedSections;
   initialError?: string | null;
 };
 
@@ -34,11 +45,20 @@ export default function App({
   initialEnabled = true,
   initialAnalytics = true,
   initialLabel = DEFAULT_LABEL,
+  initialDisableCamera = false,
+  initialAutoMute = false,
+  initialExpandedSections = DEFAULT_EXPANDED_SECTIONS,
   initialError = null,
 }: AppProps) {
+  const [activeTab, setActiveTab] = useState<TabKey>('general');
   const [enabled, setEnabled] = useState(initialEnabled);
   const [analyticsEnabled, setAnalyticsEnabled] = useState(initialAnalytics);
   const [label, setLabel] = useState(initialLabel);
+  const [disableCamera, setDisableCamera] = useState(initialDisableCamera);
+  const [autoMute, setAutoMute] = useState(initialAutoMute);
+  const [expandedSections, setExpandedSections] = useState<ExpandedSections>(
+    initialExpandedSections
+  );
   const [error, setError] = useState<string | null>(initialError);
   const [previewSeconds, setPreviewSeconds] = useState(0);
   const turnOnBtnRef = useRef<HTMLButtonElement>(null);
@@ -64,16 +84,42 @@ export default function App({
     });
   }
 
-  function handleEnabledToggle() {
-    setExtensionEnabled(!enabled);
-  }
-
   function handleToggleChange(e: React.ChangeEvent<HTMLInputElement>) {
     const checked = e.target.checked;
     setAnalyticsEnabled(checked);
     setError(null);
     browser.storage.local.set({ analyticsEnabled: checked }).catch(() => {
       setError('Could not save analytics setting.');
+    });
+  }
+
+  function handleDisableCameraChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const checked = e.target.checked;
+    setDisableCamera(checked);
+    setError(null);
+    browser.storage.local.set({ disableCamera: checked }).catch(() => {
+      setError('Could not save camera setting.');
+    });
+  }
+
+  function handleAutoMuteChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const checked = e.target.checked;
+    setAutoMute(checked);
+    setError(null);
+    browser.storage.local.set({ autoMute: checked }).catch(() => {
+      setError('Could not save microphone setting.');
+    });
+  }
+
+  function handleSectionToggle(key: SectionKey) {
+    const next: ExpandedSections = {
+      ...expandedSections,
+      [key]: !expandedSections[key],
+    };
+    setExpandedSections(next);
+    setError(null);
+    browser.storage.local.set({ expandedSections: next }).catch(() => {
+      setError('Could not save section state.');
     });
   }
 
@@ -118,21 +164,32 @@ export default function App({
               <p className="brand-sub">Google Meet Timer &amp; Enhancer</p>
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={enabled ? 'Turn MeetKeep timer off' : 'Turn MeetKeep timer on'}
-            title={enabled ? 'Timer ON' : 'Timer OFF'}
-            className={`power-switch${enabled ? ' power-switch--on' : ''}`}
-            onClick={handleEnabledToggle}
-          >
-            <span className="power-switch-label" aria-hidden="true">
-              {enabled ? 'ON' : 'OFF'}
-            </span>
-            <span className="power-switch-thumb" aria-hidden="true" />
-          </button>
         </header>
+
+      <div className="tabs" role="tablist" aria-label="Popup sections">
+        <button
+          type="button"
+          role="tab"
+          id="tab-general"
+          aria-selected={activeTab === 'general'}
+          aria-controls="panel-general"
+          className={`tab${activeTab === 'general' ? ' tab--active' : ''}`}
+          onClick={() => setActiveTab('general')}
+        >
+          General
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-setting"
+          aria-selected={activeTab === 'setting'}
+          aria-controls="panel-setting"
+          className={`tab${activeTab === 'setting' ? ' tab--active' : ''}`}
+          onClick={() => setActiveTab('setting')}
+        >
+          Setting
+        </button>
+      </div>
 
       <main className="content">
         {error && (
@@ -141,61 +198,208 @@ export default function App({
           </p>
         )}
 
-        <section className="card card--featured" aria-labelledby="label-heading">
-          <div className="card-heading">
-            <div className="card-top">
-              <label id="label-heading" htmlFor="label-input" className="card-title">
-                Timer label
-              </label>
-              <div className="preview-pill" aria-hidden="true">
-                <span className="preview-label">{displayLabel}</span>
-                <span className="preview-time">{formatPreviewTime(previewSeconds)}</span>
-              </div>
-            </div>
-            <p className="card-desc">Shown beside the Meet timer</p>
-          </div>
-
-          <div className="input-wrap">
-            <input
-              type="text"
-              id="label-input"
-              className="label-input"
-              maxLength={MAX_LABEL_LENGTH}
-              placeholder={DEFAULT_LABEL}
-              value={label}
-              aria-describedby="label-counter"
-              onChange={handleLabelChange}
-              onBlur={handleLabelBlur}
-            />
-            <span
-              id="label-counter"
-              className={`input-counter${remaining === 0 ? ' input-counter--limit' : ''}`}
-              aria-live="polite"
+        {activeTab === 'general' ? (
+          <div
+            id="panel-general"
+            role="tabpanel"
+            aria-labelledby="tab-general"
+            className="tab-panel"
+          >
+            <section
+              className={`card card--featured card--accordion${expandedSections.timer ? ' card--open' : ''}`}
+              aria-labelledby="section-timer"
             >
-              {counterText}
-            </span>
-          </div>
-        </section>
+              <button
+                type="button"
+                id="section-timer"
+                className="accordion-header"
+                aria-expanded={expandedSections.timer}
+                aria-controls="section-body-timer"
+                onClick={() => handleSectionToggle('timer')}
+              >
+                <span className="accordion-title">Timer</span>
+                <div className="accordion-meta">
+                  <div className="preview-pill" aria-hidden="true">
+                    <span className="preview-label">{displayLabel}</span>
+                    <span className="preview-time">{formatPreviewTime(previewSeconds)}</span>
+                  </div>
+                  <span className="accordion-chevron-box" aria-hidden="true">
+                    <svg
+                      className="accordion-chevron"
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </span>
+                </div>
+              </button>
 
-        <section className="card card--surface" aria-labelledby="analytics-heading">
-          <div className="setting-row">
-            <div className="setting-copy">
-              <label id="analytics-heading" htmlFor="analytics-toggle" className="card-title">
-                Send ping analytics
-              </label>
-              <p className="card-desc">Anonymous daily usage ping</p>
-            </div>
-            <label className="switch">
-              <input
-                type="checkbox"
-                id="analytics-toggle"
-                checked={analyticsEnabled}
-                onChange={handleToggleChange}
-              />
-              <span className="slider" aria-hidden="true" />
-            </label>
+              {expandedSections.timer && (
+                <div id="section-body-timer" className="accordion-body">
+                  <label htmlFor="label-input" className="field-label">
+                    Custom label beside Meet timer
+                  </label>
+                  <div className="input-wrap">
+                    <input
+                      type="text"
+                      id="label-input"
+                      className="label-input"
+                      maxLength={MAX_LABEL_LENGTH}
+                      placeholder={DEFAULT_LABEL}
+                      value={label}
+                      aria-describedby="label-counter"
+                      onChange={handleLabelChange}
+                      onBlur={handleLabelBlur}
+                    />
+                    <span
+                      id="label-counter"
+                      className={`input-counter${remaining === 0 ? ' input-counter--limit' : ''}`}
+                      aria-live="polite"
+                    >
+                      {counterText}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section
+              className={`card card--surface card--accordion${expandedSections.media ? ' card--open' : ''}`}
+              aria-labelledby="section-media"
+            >
+              <button
+                type="button"
+                id="section-media"
+                className="accordion-header"
+                aria-expanded={expandedSections.media}
+                aria-controls="section-body-media"
+                onClick={() => handleSectionToggle('media')}
+              >
+                <span className="accordion-title">Media Controls</span>
+                <div className="accordion-meta">
+                  {(disableCamera || autoMute) && (
+                    <span className="active-pill">
+                      {[disableCamera && 'Cam', autoMute && 'Mic'].filter(Boolean).join(' · ')} off
+                    </span>
+                  )}
+                  <span className="accordion-chevron-box" aria-hidden="true">
+                    <svg
+                      className="accordion-chevron"
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </span>
+                </div>
+              </button>
+
+              {expandedSections.media && (
+                <div id="section-body-media" className="accordion-body accordion-body--divided">
+                  <div className="setting-row">
+                    <div className="setting-copy">
+                      <label id="camera-heading" htmlFor="disable-camera-toggle" className="card-title">
+                        Disable camera
+                      </label>
+                      <p className="card-desc">Turn off camera on join</p>
+                    </div>
+                    <label className="switch">
+                      <input
+                        type="checkbox"
+                        id="disable-camera-toggle"
+                        checked={disableCamera}
+                        onChange={handleDisableCameraChange}
+                      />
+                      <span className="slider" aria-hidden="true" />
+                    </label>
+                  </div>
+
+                  <div className="setting-divider" role="separator" />
+
+                  <div className="setting-row">
+                    <div className="setting-copy">
+                      <label id="automute-heading" htmlFor="auto-mute-toggle" className="card-title">
+                        Auto-mute
+                      </label>
+                      <p className="card-desc">Mute microphone on join</p>
+                    </div>
+                    <label className="switch">
+                      <input
+                        type="checkbox"
+                        id="auto-mute-toggle"
+                        checked={autoMute}
+                        onChange={handleAutoMuteChange}
+                      />
+                      <span className="slider" aria-hidden="true" />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </section>
           </div>
-        </section>
+        ) : (
+          <div
+            id="panel-setting"
+            role="tabpanel"
+            aria-labelledby="tab-setting"
+            className="tab-panel"
+          >
+            <section className="card card--surface card--group" aria-label="Extension settings">
+              <div className="setting-row">
+                <div className="setting-copy">
+                  <label id="power-heading" htmlFor="enabled-toggle" className="card-title">
+                    Extension status
+                  </label>
+                  <p className="card-desc">Enable MeetKeep in Google Meet</p>
+                </div>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    id="enabled-toggle"
+                    checked={enabled}
+                    onChange={(e) => setExtensionEnabled(e.target.checked)}
+                  />
+                  <span className="slider" aria-hidden="true" />
+                </label>
+              </div>
+
+              <div className="setting-divider" role="separator" />
+
+              <div className="setting-row">
+                <div className="setting-copy">
+                  <label id="analytics-heading" htmlFor="analytics-toggle" className="card-title">
+                    Send ping analytics
+                  </label>
+                  <p className="card-desc">Anonymous daily usage ping</p>
+                </div>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    id="analytics-toggle"
+                    checked={analyticsEnabled}
+                    onChange={handleToggleChange}
+                  />
+                  <span className="slider" aria-hidden="true" />
+                </label>
+              </div>
+            </section>
+          </div>
+        )}
       </main>
 
         <footer className="footer">
